@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Lhůtovníček" />
+  <title>Lhůtovníček v2.8</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <script>
+    // Tvrdé odpojení starého PWA cache/service workeru z předchozích verzí.
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister()));
+    }
+    if ("caches" in window) { caches.keys().then(keys => keys.forEach(k => caches.delete(k))); }
+  </script>
+  <section id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <p class="eyebrow">Přehled lhůt by Jára Cimrman</p>
+      <h1>Lhůtovníček</h1>
+      <p class="login-text">Pro vstup zadej PIN.</p>
+      <label>PIN
+        <input id="welcomePin" class="pin-field" inputmode="numeric" autocomplete="off" type="password" placeholder="Zadej PIN" autofocus />
+      </label>
+      <p id="welcomeError" class="error" hidden>Špatný PIN.</p>
+      <button id="welcomeUnlockBtn" class="primary-btn full-btn">Vstoupit</button>
+    </div>
+  </section>
+
+  <div id="appShell" class="app-shell" hidden>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Přehled lhůt by Jára Cimrman</p>
+        <h1>Lhůtovníček</h1>
+      </div>
+      <div class="top-actions">
+        <button id="settingsBtn" class="ghost-btn" title="Nastavení">Nastavení</button>
+        <button id="backupBtn" class="ghost-btn" title="Záloha">Záloha</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="summary-grid summary-grid-six" aria-label="Souhrn">
+        <button class="summary-card" data-quick-filter="active"><span id="countAll">0</span><small>Aktivní</small></button>
+        <button class="summary-card urgent" data-quick-filter="urgent"><span id="countUrgent">0</span><small>Do 7 dní</small></button>
+        <button class="summary-card danger" data-quick-filter="overdue"><span id="countOverdue">0</span><small>Po lhůtě</small></button>
+        <button class="summary-card type-tc" data-quick-filter="typeTC"><span id="countTC">0</span><small>Trestné činy</small></button>
+        <button class="summary-card type-pr" data-quick-filter="typePR"><span id="countPR">0</span><small>Přestupky</small></button>
+        <button class="summary-card type-cj" data-quick-filter="typeCJ"><span id="countCJ">0</span><small>Čísla jednací</small></button>
+      </section>
+
+      <section class="controls">
+        <input id="searchInput" type="search" placeholder="Hledat podle ČJ, názvu nebo poznámky…" autocomplete="off" />
+        <select id="filterSelect" aria-label="Filtr spisů">
+          <option value="active">Aktivní</option>
+          <option value="all">Všechny</option>
+          <option value="urgent">Do 7 dní</option>
+          <option value="warning">Do 14 dní</option>
+          <option value="overdue">Po lhůtě</option>
+          <option value="finished">Vyřízené</option>
+          <option value="typeTC">Trestné činy</option>
+          <option value="typePR">Přestupky</option>
+          <option value="typeCJ">Čísla jednací</option>
+        </select>
+        <select id="sortSelect" aria-label="Řazení">
+          <option value="deadlineAsc">Nejbližší lhůta</option>
+          <option value="typeAsc">Typ spisu</option>
+          <option value="deadlineDesc">Nejvzdálenější lhůta</option>
+          <option value="reviewDesc">Nejdéle prověřováno</option>
+          <option value="createdDesc">Naposledy upravené</option>
+          <option value="titleAsc">Název A–Z</option>
+        </select>
+      </section>
+
+      <section id="caseList" class="case-list" aria-live="polite"></section>
+      <p id="emptyState" class="empty-state" hidden>Zatím tu není žádný spis pro vybraný filtr.</p>
+    </main>
+
+    <button id="addBtn" class="fab" aria-label="Přidat spis">+</button>
+  </div>
+
+  <dialog id="caseDialog" class="dialog">
+    <form id="caseForm" method="dialog">
+      <div class="dialog-head">
+        <h2 id="dialogTitle">Přidat spis</h2>
+        <button type="button" id="closeDialog" class="icon-btn" aria-label="Zavřít">×</button>
+      </div>
+
+      <input type="hidden" id="caseId" />
+      <div class="case-number-builder">
+        <label>Typ spisu
+          <select id="caseKind" required>
+            <option value="TC">TČ – trestný čin</option>
+            <option value="PR">PŘ – přestupek</option>
+            <option value="CJ">ČJ – číslo jednací</option>
+          </select>
+        </label>
+        <label>Rok nabrání spisu
+          <select id="caseYear" required></select>
+        </label>
+        <label>Číslo spisu po prefixu
+          <input id="caseSerial" required inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="např. 12345" />
+        </label>
+        <label>Výsledné číslo jednací
+          <input id="caseNumber" required readonly autocapitalize="characters" spellcheck="false" />
+        </label>
+      </div>
+      <div id="caseTypeInfo" class="type-info">ČJ se automaticky složí podle kraje, čísla, typu, roku a útvaru.</div>
+      <label>Název spisu
+        <input id="caseTitle" autocapitalize="characters" spellcheck="false" placeholder="např. Krádež jízdního kola" />
+      </label>
+      <label>Datum zahájení prověřování
+        <input id="startDate" type="date" required />
+      </label>
+      <label>Konec lhůty
+        <input id="deadlineDate" type="date" required />
+      </label>
+      <div class="row-actions compact">
+        <button type="button" id="defaultDeadlineBtn" class="secondary-btn">Nastavit základní lhůtu</button>
+        <button type="button" id="todayBtn" class="secondary-btn">Zahájeno dnes</button>
+      </div>
+      <label>Upozornit kolik dní před koncem
+        <input id="reminderDays" type="number" min="0" max="60" value="7" />
+      </label>
+      <label>Poznámka
+        <textarea id="note" rows="3" placeholder="Volitelné. Nedoporučuje se psát citlivé detaily skutku."></textarea>
+      </label>
+      <label class="checkbox-row"><input id="isFinished" type="checkbox" /> Vyřízeno</label>
+
+      <div class="dialog-actions">
+        <button type="button" id="deleteBtn" class="danger-btn" hidden>Smazat</button>
+        <button type="submit" class="primary-btn">Uložit</button>
+      </div>
+    </form>
+  </dialog>
+
+
+  <dialog id="setupDialog" class="dialog small-dialog">
+    <form id="setupForm" method="dialog">
+      <div class="dialog-head">
+        <h2>První nastavení</h2>
+      </div>
+      <p>Vyber kraj, ve kterém sloužíš, a zadej označení útvaru. Aplikace pak bude číslo jednací skládat automaticky.</p>
+      <label>Kraj
+        <select id="setupRegion" required></select>
+      </label>
+      <label>Označení útvaru
+        <input id="setupUnit" required autocapitalize="characters" spellcheck="false" placeholder="např. 070214 nebo 070214A" />
+      </label>
+      <p class="hint">Příklad výsledku: <strong id="setupExample">KRPT-12345/TČ-2026-070214</strong></p>
+      <button type="submit" class="primary-btn full-btn">Uložit nastavení</button>
+    </form>
+  </dialog>
+
+  <dialog id="backupDialog" class="dialog small-dialog">
+    <div class="dialog-head">
+      <h2>Záloha</h2>
+      <button type="button" id="closeBackup" class="icon-btn" aria-label="Zavřít">×</button>
+    </div>
+    <p>Data jsou uložená lokálně v tomto zařízení. Pravidelně si udělej zálohu, hlavně před změnou telefonu nebo prohlížeče.</p>
+    <div class="grid-buttons">
+      <button id="exportJsonBtn" class="primary-btn">Export JSON</button>
+      <button id="importJsonBtn" class="secondary-btn">Import JSON</button>
+      <button id="exportCsvBtn" class="secondary-btn">Export CSV</button>
+      <button id="wipeBtn" class="danger-btn">Smazat vše</button>
+    </div>
+  </dialog>
+
+  <dialog id="settingsDialog" class="dialog small-dialog">
+    <div class="dialog-head">
+      <h2>Nastavení</h2>
+      <button type="button" id="closeSettings" class="icon-btn" aria-label="Zavřít">×</button>
+    </div>
+    <p>Vstup do aplikace je chráněný PINem. Spisy se automaticky řadí do sektorů podle typu: <strong>TČ</strong>, <strong>PŘ</strong> nebo <strong>ČJ</strong>. Číslo jednací se u nového spisu skládá podle kraje, čísla spisu, typu, roku a útvaru.</p>
+    <p class="hint">TČ má základní lhůtu 2 měsíce. PŘ a ČJ mají základní lhůtu 30 dní.</p>
+    <div class="pin-info">PIN: <strong>158158</strong></div>
+    <p class="hint">Pozn.: PIN je jednoduchá lokální ochrana v prohlížeči, ne náhrada systémového zabezpečení iPhonu.</p>
+  </dialog>
+
+
+  <dialog id="helpDialog" class="dialog small-dialog">
+    <div class="dialog-head">
+      <h2>Instalace na iPhone</h2>
+      <button type="button" id="closeHelp" class="icon-btn" aria-label="Zavřít">×</button>
+    </div>
+    <p>Otevři aplikaci v Safari, klepni na tlačítko sdílení a zvol <strong>Přidat na plochu</strong>.</p>
+    <button id="okHelp" class="primary-btn">Rozumím</button>
+  </dialog>
+
+  <dialog id="finishConfirmDialog" class="dialog small-dialog">
+    <div class="dialog-head">
+      <h2>Potvrdit vyřízení</h2>
+      <button type="button" id="closeFinishConfirm" class="icon-btn" aria-label="Zavřít">×</button>
+    </div>
+    <p class="confirm-text">Opravdu chceš označit tento spis jako vyřízený? Po potvrzení zmizí z aktivního seznamu a najdeš ho ve filtru <strong>Vyřízené</strong>.</p>
+    <div id="finishConfirmTarget" class="confirm-target"></div>
+    <div class="dialog-actions">
+      <button type="button" id="cancelFinishConfirm" class="secondary-btn">Zpět</button>
+      <button type="button" id="confirmFinishBtn" class="danger-btn">Ano, označit jako vyřízené</button>
+    </div>
+  </dialog>
+
+  <dialog id="extendConfirmDialog" class="dialog small-dialog">
+    <div class="dialog-head">
+      <h2>Potvrdit prodloužení</h2>
+      <button type="button" id="closeExtendConfirm" class="icon-btn" aria-label="Zavřít">×</button>
+    </div>
+    <p class="confirm-text">Opravdu chceš prodloužit lhůtu tohoto spisu? Prodloužení je dostupné pouze u trestných činů.</p>
+    <div id="extendConfirmTarget" class="confirm-target"></div>
+    <div class="dialog-actions">
+      <button type="button" id="cancelExtendConfirm" class="secondary-btn">Zpět</button>
+      <button type="button" id="confirmExtendBtn" class="primary-btn">Ano, prodloužit</button>
+    </div>
+  </dialog>
+
+
+  <dialog id="zprConfirmDialog" class="dialog small-dialog">
+    <div class="dialog-head">
+      <h2>ZPŘ</h2>
+      <button type="button" id="closeZprConfirm" class="icon-btn" aria-label="Zavřít">×</button>
+    </div>
+    <p class="confirm-text">Opravdu bylo prověřovanému sděleno podezření?</p>
+    <div id="zprConfirmTarget" class="confirm-target"></div>
+    <div class="dialog-actions">
+      <button type="button" id="cancelZprConfirm" class="secondary-btn">NE</button>
+      <button type="button" id="confirmZprBtn" class="primary-btn">ANO</button>
+    </div>
+  </dialog>
+  <button id="helpBtn" class="help-btn">Jak nainstalovat?</button>
+  <input id="importInput" type="file" accept="application/json,.json" hidden />
+  <script src="app.js?v=2.8"></script>
+</body>
+</html>
